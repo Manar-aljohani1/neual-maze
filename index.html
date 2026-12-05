@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Neural Maze</title>
+<style>
+:root{--bg:#f4f1ff;--card:#fff;--tx:#1f1b3a;--mu:#6b6790;--ac:#6c4dff;--ac2:#ff5d8f;--wall:#2a2457;--path:#f4f1ff;--ok:#12a36b;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14122b;--card:#201d45;--tx:#f1eeff;--mu:#a9a5d6;--ac:#8d77ff;--wall:#0b0a1f;--path:#2c2860}}
+:root[data-theme="dark"]{--bg:#14122b;--card:#201d45;--tx:#f1eeff;--mu:#a9a5d6;--ac:#8d77ff;--wall:#0b0a1f;--path:#2c2860}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;touch-action:manipulation}
+main{max-width:480px;margin:0 auto;padding:16px}
+h1{margin:8px 0 2px;font-size:28px;text-align:center;background:linear-gradient(90deg,var(--ac),var(--ac2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{text-align:center;color:var(--mu);margin:0 0 16px;font-size:14px}
+.card{background:var(--card);border-radius:18px;padding:16px;margin-bottom:12px;box-shadow:0 2px 12px rgba(60,40,140,.12)}
+label{display:block;font-size:13px;color:var(--mu);margin:8px 0 4px}
+input,select{width:100%;padding:12px;font-size:16px;border-radius:12px;border:1.5px solid var(--mu);background:var(--bg);color:var(--tx);font-family:inherit}
+button{font-family:inherit;font-size:16px;font-weight:700;border:0;border-radius:14px;padding:14px;cursor:pointer;background:var(--ac);color:#fff;width:100%;margin-top:8px}
+button.alt{background:var(--ac2)}button.ghost{background:transparent;color:var(--ac);border:1.5px solid var(--ac)}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.hide{display:none!important}
+#hud{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-weight:700}
+#time{font-size:26px;font-variant-numeric:tabular-nums;color:var(--ac)}
+#wrap{position:relative}
+canvas{width:100%;height:auto;display:block;border-radius:14px;background:var(--path);aspect-ratio:1}
+#cd{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:96px;font-weight:800;color:#fff;background:rgba(20,18,43,.6);border-radius:14px}
+#pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;direction:ltr;max-width:300px;margin-inline:auto}
+#pad button{margin:0;font-size:28px;padding:18px 0;touch-action:none;user-select:none}
+#pad .s{background:var(--mu)}
+.big{font-size:44px;text-align:center;margin:4px 0}
+.res{text-align:center;font-size:18px}
+ol{padding-inline-start:22px;margin:6px 0}
+.note{font-size:13px;color:var(--mu)}
+#camBox{margin-top:12px;text-align:center}
+#vid{width:140px;height:105px;object-fit:cover;border-radius:12px;background:#000;transform:scaleX(-1);display:none}
+#camstat{font-size:14px;color:var(--mu);margin-top:6px;min-height:20px}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
+</head>
+<body>
+<script>
+/* ===== إعدادات الربط مع المودل — عدّلي هنا فقط ===== */
+window.NM_CONFIG={
+  MODEL_URL:"web_model/model.json",   // مسار المودل بعد التحويل لصيغة ويب
+  CLASSES:["one","two_up","three","four","fist","stop"], // نفس ترتيب label_mapping.json
+  GESTURE_TO_COMMAND:{one:"up",two_up:"down",three:"left",four:"right",fist:"stop",stop:"start"}, // اتفقوا عليه كمجموعة
+  THRESHOLD:0.8,        // أقل ثقة مقبولة
+  HOLD_FRAMES:3,        // عدد الفريمات المتتالية قبل تنفيذ الأمر
+  MIN_INTERVAL_MS:120,  // أقل فاصل بين الأوامر
+  FLIP_X:false          // true إذا كان اليمين واليسار معكوسين
+};
+</script>
+<main>
+<h1>🧠 Neural Maze</h1>
+<p class="sub">لعبة متاهة تُتحكم بإشارات اليد</p>
+
+<section id="home">
+  <div class="card">
+    <label for="name">اسم اللاعب</label>
+    <input id="name" maxlength="16" placeholder="اكتبي اسمك" autocomplete="off">
+    <label for="diff">مستوى الصعوبة</label>
+    <select id="diff"><option value="0">سهل</option><option value="1" selected>متوسط</option><option value="2">صعب</option></select>
+    <button id="solo">Solo Mode — تحدي فردي</button>
+    <button id="duel" class="alt">Duel Mode — تحدي ثنائي</button>
+  </div>
+  <div class="card"><b>🏆 أفضل الأوقات (على هذا الجهاز)</b><ol id="best"></ol></div>
+</section>
+
+<section id="lobby" class="hide">
+  <div class="card">
+    <b>التحدي الثنائي</b>
+    <p class="note">اللاعبتان تفتحان نفس الرابط وتكتبان نفس الرمز ونفس مستوى الصعوبة، ثم تضغط كل واحدة «جاهزة».</p>
+    <label for="code">رمز الغرفة (4 أرقام)</label>
+    <input id="code" inputmode="numeric" maxlength="4" placeholder="1234">
+    <button id="join">انضمام</button>
+    <div id="lstat" class="note" style="margin-top:8px"></div>
+    <button id="ready" class="alt hide">جاهزة!</button>
+    <button id="lback" class="ghost">رجوع</button>
+  </div>
+</section>
+
+<section id="game" class="hide">
+  <div id="hud"><span id="who"></span><span id="time">0.00</span><span id="opp" class="note"></span></div>
+  <div id="wrap"><canvas id="cv" width="600" height="600"></canvas><div id="cd" class="hide"></div></div>
+  <div id="pad">
+    <span></span><button data-d="up">▲</button><span></span>
+    <button data-d="left">◀</button><button data-d="stop" class="s">■</button><button data-d="right">▶</button>
+    <span></span><button data-d="down">▼</button><span></span>
+  </div>
+  <div id="camBox"><button id="camBtn" class="alt">📷 تشغيل الكاميرا (إشارات اليد)</button><video id="vid" playsinline muted></video><div id="camstat"></div></div>
+  <p class="note" style="text-align:center">اضغطي مطولًا على الأسهم للتحرك — أو استخدمي أسهم الكيبورد</p>
+</section>
+
+<section id="over" class="hide">
+  <div class="card res">
+    <div class="big" id="ovIcon"></div>
+    <b id="ovTitle"></b>
+    <p id="ovText"></p>
+    <button id="again">إعادة اللعب</button>
+    <button id="menu" class="ghost">القائمة الرئيسية</button>
+  </div>
+</section>
+</main>
+
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+const show=v=>["home","lobby","game","over"].forEach(s=>$(s).classList.toggle("hide",s!==v));
+const SZ=[6,9,12], NAMES=["سهل","متوسط","صعب"];
+const cv=$("cv"),cx=cv.getContext("2d");
+let S={mode:"solo",grid:null,N:0,x:1,y:1,dir:null,run:false,t0:0,seed:1,diff:1,tick:0,raf:0};
+
+// ---- local best times (per-device) ----
+function bests(){try{return JSON.parse(localStorage.getItem("nm_best")||"[]")}catch(e){return[]}}
+function saveBest(n,t,d){try{const b=bests();b.push({n,t,d});b.sort((a,c)=>a.t-c.t);localStorage.setItem("nm_best",JSON.stringify(b.slice(0,30)))}catch(e){}}
+function renderBest(){const ol=$("best");ol.textContent="";const b=bests().slice(0,5);
+  if(!b.length){const li=document.createElement("li");li.textContent="لا توجد نتائج بعد";li.className="note";ol.appendChild(li);return}
+  b.forEach(r=>{const li=document.createElement("li");li.textContent=r.n+" — "+r.t.toFixed(2)+" ث ("+NAMES[r.d]+")";ol.appendChild(li)})}
+
+// ---- seeded maze (same seed = same maze on both devices) ----
+function rng(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function build(n,seed){const N=2*n+1,g=Array.from({length:N},()=>Array(N).fill(1)),r=rng(seed);
+  const st=[[1,1]];g[1][1]=0;
+  while(st.length){const [x,y]=st[st.length-1];
+    const nb=[[2,0],[-2,0],[0,2],[0,-2]].filter(([dx,dy])=>{const a=x+dx,b=y+dy;return a>0&&b>0&&a<N-1&&b<N-1&&g[b][a]===1});
+    if(!nb.length){st.pop();continue}
+    const [dx,dy]=nb[Math.floor(r()*nb.length)];g[y+dy/2][x+dx/2]=0;g[y+dy][x+dx]=0;st.push([x+dx,y+dy])}
+  return {g,N}}
+
+function draw(){const {grid:g,N}=S,c=cv.width/N;
+  const css=getComputedStyle(document.documentElement);
+  cx.fillStyle=css.getPropertyValue("--path");cx.fillRect(0,0,cv.width,cv.height);
+  cx.fillStyle=css.getPropertyValue("--wall");
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++)if(g[y][x]){cx.beginPath();cx.roundRect(x*c,y*c,c+0.5,c+0.5,c*0.15);cx.fill()}
+  cx.font=c*0.9+"px serif";cx.textAlign="center";cx.textBaseline="middle";
+  cx.fillText("🏁",(N-2+.5)*c,(N-2+.5)*c);
+  cx.fillStyle="#6c4dff";cx.beginPath();cx.arc((S.x+.5)*c,(S.y+.5)*c,c*0.36,0,7);cx.fill();
+  cx.fillStyle="#fff";cx.beginPath();cx.arc((S.x+.5)*c,(S.y+.5)*c,c*0.14,0,7);cx.fill()}
+
+// ---- movement: continuous in a direction until stop / wall ----
+const V={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
+function step(){if(!S.run||!S.dir)return;const [dx,dy]=V[S.dir],nx=S.x+dx,ny=S.y+dy;
+  if(S.grid[ny]&&S.grid[ny][nx]===0){S.x=nx;S.y=ny;draw();if(nx===S.N-2&&ny===S.N-2)finish()}}
+function setDir(d){if(!S.run)return;S.dir=(d==="stop")?null:d;if(S.dir)step()}
+
+// Public hook for the model / camera code (Student 6): NeuralMaze.command("up"|"down"|"left"|"right"|"stop"|"start")
+window.NeuralMaze={command(c){if(V[c]||c==="stop")setDir(c);else if(c==="start"&&S.mode==="solo"&&$("game").classList.contains("hide")===false&&!S.run&&!S.counting)startRound()},
+  onFinish:null,state:()=>({x:S.x,y:S.y,running:S.run,mode:S.mode})};
+
+// ---- timer ----
+function loop(){if(!S.run)return;$("time").textContent=((performance.now()-S.t0)/1000).toFixed(2);S.raf=requestAnimationFrame(loop)}
+
+function newRound(){const n=SZ[S.diff],m=build(n,S.seed);S.grid=m.g;S.N=m.N;S.x=1;S.y=1;S.dir=null;S.run=false;draw();$("time").textContent="0.00"}
+function startRound(){newRound();S.counting=true;const cd=$("cd");cd.classList.remove("hide");let k=3;cd.textContent=k;
+  const iv=setInterval(()=>{k--;if(k>0)cd.textContent=k;else{clearInterval(iv);cd.textContent="انطلقي!";setTimeout(()=>cd.classList.add("hide"),350);
+    S.counting=false;S.run=true;S.t0=performance.now();loop();clearInterval(S.tick);S.tick=setInterval(step,140)}},900)}
+
+function finish(){if(!S.run)return;S.run=false;clearInterval(S.tick);cancelAnimationFrame(S.raf);
+  const t=(performance.now()-S.t0)/1000,name=$("name").value.trim()||"لاعبة";
+  if(S.mode==="duel"&&room){room.emit("finish",{t,name}).catch(()=>{});S.won=true}
+  saveBest(name,t,S.diff);
+  const res={name,time:t,mode:S.mode,difficulty:S.diff,won:S.mode==="duel"?true:null};
+  if(typeof window.NeuralMaze.onFinish==="function")window.NeuralMaze.onFinish(res);
+  result(S.mode==="duel"?"🏆":"🎉",S.mode==="duel"?"فزتِ بالتحدي!":"وصلتِ إلى النهاية!","وقتك: "+t.toFixed(2)+" ثانية — "+NAMES[S.diff])}
+function result(i,t,x){S.run=false;clearInterval(S.tick);$("ovIcon").textContent=i;$("ovTitle").textContent=t;$("ovText").textContent=x;show("over");renderBest()}
+
+// ---- Duel (two devices, same room code) ----
+let room=null,meReady=false,peerReady=false,started=false;
+async function joinRoom(){const code=$("code").value.replace(/\D/g,"");if(code.length!==4){$("lstat").textContent="اكتبي رمزًا من 4 أرقام";return}
+  S.diff=+$("diff").value;S.seed=+code;$("lstat").textContent="جارٍ الاتصال…";
+  try{const r=await claude.use("room");if(!r)throw 0;if(room)try{room.leave()}catch(e){}
+    room=await r.join("nm-"+code+"-"+S.diff);
+    room.on("ready",m=>{if(m.isMe)return;peerReady=true;$("lstat").textContent="اللاعبة الثانية جاهزة ✅";check()});
+    room.on("finish",m=>{if(m.isMe||!S.run)return;S.run=false;clearInterval(S.tick);cancelAnimationFrame(S.raf);
+      result("😅","فازت "+(String(m.data&&m.data.name||"المنافسة").slice(0,16))+" هذه المرة","وقتها: "+(+(m.data&&m.data.t)||0).toFixed(2)+" ث — جرّبي مرة ثانية!")});
+    $("lstat").textContent="تم الانضمام للغرفة "+code+" — "+NAMES[S.diff]+". اضغطي «جاهزة».";$("ready").classList.remove("hide")
+  }catch(e){$("lstat").textContent="الوضع الثنائي يحتاج ربط Firebase (الطالبة 6)."}}
+function check(){if(meReady&&peerReady&&!started){started=true;meReady=peerReady=false;$("ready").disabled=false;S.mode="duel";begin()}}
+$("join").onclick=joinRoom;
+$("ready").onclick=()=>{if(!room)return;meReady=true;started=false;$("ready").disabled=true;$("lstat").textContent="بانتظار اللاعبة الثانية…";
+  room.emit("ready",{name:$("name").value.trim()}).catch(()=>{});check()};
+
+function begin(){const nm=$("name").value.trim()||"لاعبة";$("who").textContent=nm+" · "+NAMES[S.diff]+(S.mode==="duel"?" · Duel":" · Solo");$("opp").textContent="";show("game");startRound()}
+
+// ---- wiring ----
+$("solo").onclick=()=>{S.mode="solo";S.diff=+$("diff").value;S.seed=Math.floor(Math.random()*1e9);started=false;begin()};
+$("duel").onclick=()=>{show("lobby")};
+$("lback").onclick=()=>{started=false;meReady=peerReady=false;show("home")};
+$("again").onclick=()=>{if(S.mode==="duel"){show("lobby");$("ready").disabled=false;started=false}else{S.seed=Math.floor(Math.random()*1e9);begin()}};
+$("menu").onclick=()=>{started=false;show("home")};
+document.querySelectorAll("#pad button").forEach(b=>{const d=b.dataset.d;
+  b.addEventListener("pointerdown",e=>{e.preventDefault();setDir(d)});
+  ["pointerup","pointercancel","pointerleave"].forEach(ev=>b.addEventListener(ev,()=>{if(d!=="stop")setDir("stop")}))});
+addEventListener("keydown",e=>{const m={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right"," ":"stop"}[e.key];if(m){e.preventDefault();setDir(m)}});
+addEventListener("keyup",e=>{if(e.key.startsWith("Arrow"))setDir("stop")});
+
+// ===== Camera + MediaPipe + model =====
+const CFG=window.NM_CONFIG,vid=$("vid"),st=$("camstat");
+let tfModel=null,lost=0,lastSent=0,lastCmd=null,streak={c:null,n:0};
+// نفس معالجة الطالبة 2 (preprocessing_config.json): طرح المعصم ثم القسمة على أكبر مسافة إقليدية من المعصم
+function preprocess(lm){const w=lm[0],f=CFG.FLIP_X?-1:1,r=lm.map(p=>[f*(p.x-w.x),p.y-w.y,p.z-w.z]);
+  let m=0;for(const q of r)m=Math.max(m,Math.hypot(q[0],q[1],q[2]));m=m+1e-8;
+  return r.flatMap(q=>[q[0]/m,q[1]/m,q[2]/m])}
+function send(c){const now=performance.now();if(!window.NeuralMaze.state().running&&c!=="start")lastCmd=null;
+  if(c===lastCmd)return;if(c!=="stop"&&now-lastSent<CFG.MIN_INTERVAL_MS)return;lastCmd=c;lastSent=now;window.NeuralMaze.command(c)}
+function onResults(r){const lm=r.multiHandLandmarks&&r.multiHandLandmarks[0];
+  if(!lm){if(++lost>5){send("stop");streak={c:null,n:0}}st.textContent="ما أشوف يد ✋";return}
+  lost=0;if(!tfModel){st.textContent="اليد ظاهرة ✅ لكن المودل غير محمّل (تأكدي من MODEL_URL)";return}
+  const p=tf.tidy(()=>Array.from(tfModel.predict(tf.tensor2d([preprocess(lm)])).dataSync()));
+  let i=0;p.forEach((v,k)=>{if(v>p[i])i=k});const g=CFG.CLASSES[i],cmd=CFG.GESTURE_TO_COMMAND[g];
+  if(p[i]<CFG.THRESHOLD){send("stop");streak={c:null,n:0};st.textContent=g+" ("+Math.round(p[i]*100)+"%) — ثقة منخفضة";return}
+  if(streak.c===cmd)streak.n++;else streak={c:cmd,n:1};
+  if(streak.n>=CFG.HOLD_FRAMES)send(cmd);
+  st.textContent=g+" → "+cmd+" ("+Math.round(p[i]*100)+"%)"}
+async function startCam(){$("camBtn").disabled=true;st.textContent="جارٍ تحميل المودل والكاميرا…";
+  try{try{tfModel=await tf.loadLayersModel(CFG.MODEL_URL);
+      if(tfModel.inputs[0].shape[1]!==63)console.warn("المدخل ليس 63")}catch(e){tfModel=null;console.warn("model load failed",e)}
+    const hands=new Hands({locateFile:f=>"https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/"+f});
+    hands.setOptions({maxNumHands:1,modelComplexity:1,minDetectionConfidence:0.6,minTrackingConfidence:0.5});
+    hands.onResults(onResults);
+    const cam=new Camera(vid,{onFrame:async()=>{await hands.send({image:vid})},width:640,height:480,facingMode:"user"});
+    await cam.start();vid.style.display="inline-block";$("camBtn").classList.add("hide");st.textContent="الكاميرا شغالة"
+  }catch(e){$("camBtn").disabled=false;st.textContent="تعذّر تشغيل الكاميرا — تأكدي من HTTPS ومن السماح بالكاميرا"}}
+$("camBtn").onclick=startCam;
+renderBest();
+})();
+</script>
+</body>
+</html>
