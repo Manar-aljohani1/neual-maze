@@ -68,6 +68,7 @@ window.NM_CONFIG={
     <button id="duel" class="alt">Duel Mode — تحدي ثنائي</button>
   </div>
   <div class="card"><b>🏆 أفضل الأوقات (على هذا الجهاز)</b><ol id="best"></ol></div>
+  <div class="card"><b>🏆 لوحة المتصدرين المباشرة</b><p id="liveStatus" class="note" role="status">جارٍ الاتصال…</p><p class="note">الاسم المستعار والوقت يظهران للمشاركين. استخدمي اسمًا مستعارًا.</p><label><input type="checkbox" id="shareScore" style="width:auto"> أوافق على مشاركة نتيجتي</label><ol id="liveBest"></ol></div>
 </section>
 
 <section id="lobby" class="hide">
@@ -228,6 +229,32 @@ async function startCam(){$("camBtn").disabled=true;st.textContent="جارٍ ت�
 $("camBtn").onclick=startCam;
 renderBest();
 })();
+</script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+import { getDatabase, ref, push, onValue } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
+const app = initializeApp({apiKey:"AIzaSyDeH4mOvuH7IZFNiZEMMRUiDNvqC5CDTuM",authDomain:"neural-maze-a14b1.firebaseapp.com",projectId:"neural-maze-a14b1",databaseURL:"https://neural-maze-a14b1-default-rtdb.firebaseio.com",appId:"1:447693115427:web:36200b6e1ce1937e662196"});
+const auth = getAuth(app), db = getDatabase(app);
+const el = id => document.getElementById(id);
+let scores = [];
+function renderLive(){
+ const list=el("liveBest"); list.replaceChildren();
+ const rows=scores.filter(s=>s.difficulty===el("diff").value && s.mode==="solo" && typeof s.time==="number").sort((a,b)=>a.time-b.time).slice(0,10);
+ for(const s of rows){const li=document.createElement("li");li.textContent=String(s.name)+" — "+s.time.toFixed(2)+" ثانية";list.append(li);}
+ if(!rows.length){const li=document.createElement("li");li.textContent="لا توجد نتائج فردية لهذا المستوى بعد";list.append(li);}
+}
+el("diff").addEventListener("change",renderLive);
+const ready=signInAnonymously(auth).then(({user})=>{
+ onValue(ref(db,"leaderboard"),snap=>{scores=Object.values(snap.val()||{});el("liveStatus").textContent="متصلة — نتائج التحدي الفردي";renderLive();},err=>{el("liveStatus").textContent="تعذر قراءة النتائج";console.error(err);});
+ return user;
+}).catch(err=>{el("liveStatus").textContent="تعذر الاتصال بلوحة المتصدرين";console.error(err);return null;});
+const previous=window.NeuralMaze.onFinish;
+window.NeuralMaze.onFinish=function(result){
+ if(typeof previous==="function") previous(result);
+ if(!el("shareScore").checked || result.mode!=="solo") return;
+ void (async()=>{try{const user=await ready;if(!user)throw new Error("Authentication failed");await push(ref(db,"leaderboard"),{uid:user.uid,name:String(result.name).slice(0,50),time:Number(result.time),mode:result.mode,difficulty:String(result.difficulty)});el("liveStatus").textContent="تم حفظ النتيجة";}catch(err){el("liveStatus").textContent="تعذر حفظ النتيجة المشتركة؛ النتيجة المحلية محفوظة";console.error(err);}})();
+};
 </script>
 </body>
 </html>
