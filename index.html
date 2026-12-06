@@ -157,42 +157,47 @@ function loop(){if(!S.run)return;$("time").textContent=((performance.now()-S.t0)
 
 function newRound(){const n=SZ[S.diff],m=build(n,S.seed);S.grid=m.g;S.N=m.N;S.x=1;S.y=1;S.dir=null;S.run=false;draw();$("time").textContent="0.00"}
 function startRound(){newRound();S.counting=true;const cd=$("cd");cd.classList.remove("hide");let k=3;cd.textContent=k;
-  const iv=setInterval(()=>{k--;if(k>0)cd.textContent=k;else{clearInterval(iv);cd.textContent="انطلقي!";setTimeout(()=>cd.classList.add("hide"),350);
+  const iv=S.countdown=setInterval(()=>{k--;if(k>0)cd.textContent=k;else{clearInterval(iv);cd.textContent="انطلقي!";setTimeout(()=>cd.classList.add("hide"),350);
     S.counting=false;S.run=true;S.t0=performance.now();loop();clearInterval(S.tick);S.tick=setInterval(step,140)}},900)}
 
 function finish(){if(!S.run)return;S.run=false;clearInterval(S.tick);cancelAnimationFrame(S.raf);
   const t=(performance.now()-S.t0)/1000,name=$("name").value.trim()||"لاعبة";
-  if(S.mode==="duel"&&room){room.emit("finish",{t,name}).catch(()=>{});S.won=true}
+  if(S.mode==="duel"){submitFinish(t);return}
   saveBest(name,t,S.diff);
   const res={name,time:t,mode:S.mode,difficulty:S.diff,won:S.mode==="duel"?true:null};
   if(typeof window.NeuralMaze.onFinish==="function")window.NeuralMaze.onFinish(res);
   result(S.mode==="duel"?"🏆":"🎉",S.mode==="duel"?"فزتِ بالتحدي!":"وصلتِ إلى النهاية!","وقتك: "+t.toFixed(2)+" ثانية — "+NAMES[S.diff])}
-function result(i,t,x){S.run=false;clearInterval(S.tick);$("ovIcon").textContent=i;$("ovTitle").textContent=t;$("ovText").textContent=x;show("over");renderBest()}
+function result(i,t,x){S.run=false;S.counting=false;clearInterval(S.countdown);cancelAnimationFrame(S.raf);$("cd").classList.add("hide");clearInterval(S.tick);$("ovIcon").textContent=i;$("ovTitle").textContent=t;$("ovText").textContent=x;show("over");renderBest()}
 
 // ---- Duel (two devices, same room code) ----
-let room=null,meReady=false,peerReady=false,started=false;
-async function joinRoom(){const code=$("code").value.replace(/\D/g,"");if(code.length!==4){$("lstat").textContent="اكتبي رمزًا من 4 أرقام";return}
-  S.diff=+$("diff").value;S.seed=+code;$("lstat").textContent="جارٍ الاتصال…";
-  try{const r=await claude.use("room");if(!r)throw 0;if(room)try{room.leave()}catch(e){}
-    room=await r.join("nm-"+code+"-"+S.diff);
-    room.on("ready",m=>{if(m.isMe)return;peerReady=true;$("lstat").textContent="اللاعبة الثانية جاهزة ✅";check()});
-    room.on("finish",m=>{if(m.isMe||!S.run)return;S.run=false;clearInterval(S.tick);cancelAnimationFrame(S.raf);
-      result("😅","فازت "+(String(m.data&&m.data.name||"المنافسة").slice(0,16))+" هذه المرة","وقتها: "+(+(m.data&&m.data.t)||0).toFixed(2)+" ث — جرّبي مرة ثانية!")});
-    $("lstat").textContent="تم الانضمام للغرفة "+code+" — "+NAMES[S.diff]+". اضغطي «جاهزة».";$("ready").classList.remove("hide")
-  }catch(e){$("lstat").textContent="الوضع الثنائي يحتاج ربط Firebase (الطالبة 6)."}}
-function check(){if(meReady&&peerReady&&!started){started=true;meReady=peerReady=false;$("ready").disabled=false;S.mode="duel";begin()}}
+let room=null,started=false,joining=false,finished=false;
+async function leaveRoom(){const old=room;room=null;started=false;finished=false;if(old)await old.leave();$("ready").classList.add("hide");$("ready").disabled=false;}
+async function joinRoom(){if(joining)return;const code=$("code").value.trim();if(!/^\d{4}$/.test(code)){$("lstat").textContent="اكتبي رمزًا من 4 أرقام";return}
+ joining=true;$("join").disabled=true;$("lback").disabled=true;
+ try{await leaveRoom();S.diff=+$("diff").value;S.seed=+code;$("lstat").textContent="جارٍ الاتصال…";
+ if(!window.NMRooms)throw Error("Firebase not ready");
+ room=await window.NMRooms.join(code+"-"+S.diff,$("name").value.trim()||"لاعبة");
+ $("ready").classList.remove("hide");$("lstat").textContent="تم الانضمام — اضغطي جاهزة";
+ room.watch(players=>{if(!room||finished)return;const mine=players[room.slot],other=players[room.slot==="p1"?"p2":"p1"];
+ if(!mine)return;
+ if(started&&!other){finished=true;result("⚠️","غادرت المنافسة","أعيدي الانضمام برمز جديد");return;}
+ if(!started){$("lstat").textContent=other?(other.ready?"المنافسة جاهزة":"المنافسة انضمت"):"بانتظار المنافسة";if(mine.ready&&other&&other.ready){started=true;S.mode="duel";begin();}}
+ if(started&&other&&Number.isFinite(other.time)&&!Number.isFinite(mine.time)){finished=true;result("😅","فازت "+other.name,"وقتها: "+other.time.toFixed(2)+" ث");}
+ else if(started&&Number.isFinite(mine.time)){finished=true;const win=!other||!Number.isFinite(other.time)||mine.time<=other.time;result(win?"🏆":"😅",win?"فزتِ بالتحدي!":"فازت المنافسة","وقتك: "+mine.time.toFixed(2)+" ث");}
+ });
+ }catch(e){$("lstat").textContent="تعذر الانضمام: "+e.message;}finally{joining=false;$("join").disabled=false;$("lback").disabled=false;}}
+async function submitFinish(t){try{await room.finish(t);}catch(e){finished=true;result("⚠️","تعذر تسجيل النتيجة","تحققي من الاتصال وأعيدي المحاولة");}}
 $("join").onclick=joinRoom;
-$("ready").onclick=()=>{if(!room)return;meReady=true;started=false;$("ready").disabled=true;$("lstat").textContent="بانتظار اللاعبة الثانية…";
-  room.emit("ready",{name:$("name").value.trim()}).catch(()=>{});check()};
+$("ready").onclick=async()=>{if(!room)return;$("ready").disabled=true;try{await room.ready();}catch(e){$("ready").disabled=false;$("lstat").textContent="تعذر تسجيل الجاهزية";}};
 
 function begin(){const nm=$("name").value.trim()||"لاعبة";$("who").textContent=nm+" · "+NAMES[S.diff]+(S.mode==="duel"?" · Duel":" · Solo");$("opp").textContent="";show("game");startRound()}
 
 // ---- wiring ----
 $("solo").onclick=()=>{S.mode="solo";S.diff=+$("diff").value;S.seed=Math.floor(Math.random()*1e9);started=false;begin()};
 $("duel").onclick=()=>{show("lobby")};
-$("lback").onclick=()=>{started=false;meReady=peerReady=false;show("home")};
-$("again").onclick=()=>{if(S.mode==="duel"){show("lobby");$("ready").disabled=false;started=false}else{S.seed=Math.floor(Math.random()*1e9);begin()}};
-$("menu").onclick=()=>{started=false;show("home")};
+$("lback").onclick=async()=>{await leaveRoom();show("home")};
+$("again").onclick=async()=>{if(S.mode==="duel"){await leaveRoom();$("code").value="";$("lstat").textContent="اختاري رمزًا جديدًا";show("lobby")}else{S.seed=Math.floor(Math.random()*1e9);begin()}};
+$("menu").onclick=async()=>{await leaveRoom();show("home")};
 document.querySelectorAll("#pad button").forEach(b=>{const d=b.dataset.d;
   b.addEventListener("pointerdown",e=>{e.preventDefault();setDir(d)});
   ["pointerup","pointercancel","pointerleave"].forEach(ev=>b.addEventListener(ev,()=>{if(d!=="stop")setDir("stop")}))});
@@ -233,7 +238,7 @@ renderBest();
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-import { getDatabase, ref, push, onValue } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
+import { getDatabase, ref, push, onValue, get, runTransaction, update, remove, onDisconnect } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
 const app = initializeApp({apiKey:"AIzaSyDeH4mOvuH7IZFNiZEMMRUiDNvqC5CDTuM",authDomain:"neural-maze-a14b1.firebaseapp.com",projectId:"neural-maze-a14b1",databaseURL:"https://neural-maze-a14b1-default-rtdb.firebaseio.com",appId:"1:447693115427:web:36200b6e1ce1937e662196"});
 const auth = getAuth(app), db = getDatabase(app);
 const el = id => document.getElementById(id);
@@ -249,6 +254,21 @@ const ready=signInAnonymously(auth).then(({user})=>{
  onValue(ref(db,"leaderboard"),snap=>{scores=Object.values(snap.val()||{});el("liveStatus").textContent="متصلة — نتائج التحدي الفردي";renderLive();},err=>{el("liveStatus").textContent="تعذر قراءة النتائج";console.error(err);});
  return user;
 }).catch(err=>{el("liveStatus").textContent="تعذر الاتصال بلوحة المتصدرين";console.error(err);return null;});
+window.NMRooms={async join(id,name){
+ const user=await ready;if(!user)throw Error("تعذر تسجيل الدخول");
+ const base=ref(db,"rooms/"+id+"/players");
+ const existing=(await get(base)).val()||{};
+ if(Object.values(existing).some(p=>p.uid===user.uid))throw Error("استخدمي جهازًا أو متصفحًا مختلفًا");
+ for(const slot of ["p1","p2"]){
+ const seat=ref(db,"rooms/"+id+"/players/"+slot);
+ if(existing[slot])continue;
+ try{const claim=await runTransaction(seat,p=>p===null?{uid:user.uid,name:name.slice(0,16),ready:false}:undefined,{applyLocally:false});if(!claim.committed)continue;}catch(e){continue;}
+ const disconnect=onDisconnect(seat);try{await disconnect.remove();}catch(e){await remove(seat);throw e;}
+ let unsubscribe=()=>{};
+ return {slot,watch(fn){unsubscribe=onValue(base,snap=>fn(snap.val()||{}));},ready(){return update(seat,{ready:true});},finish(time){return update(seat,{time});},async leave(){unsubscribe();try{await remove(seat);await disconnect.cancel();}catch(e){console.error(e);}}};
+ }
+ throw Error("الغرفة ممتلئة أو تعذر حجز المقعد");
+}};
 const previous=window.NeuralMaze.onFinish;
 window.NeuralMaze.onFinish=function(result){
  if(typeof previous==="function") previous(result);
